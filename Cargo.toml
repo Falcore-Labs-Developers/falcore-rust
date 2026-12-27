@@ -1,0 +1,56 @@
+[package]
+name = "falcore"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Official Rust client and CLI for the Falcore API: sound effects, music and sound design for video."
+authors = ["Falcore Labs"]
+license = "MIT"
+readme = "README.md"
+homepage = "https://falcorelabs.com"
+documentation = "https://docs.rs/falcore"
+repository = "https://github.com/Falcore-Labs-Developers/falcore-rust"
+keywords = ["falcore", "audio", "sound-design", "music", "sdk"]
+categories = ["api-bindings", "multimedia::audio", "command-line-utilities"]
+exclude = [
+  ".github/",
+  ".well-known/",
+  "docs/",
+  "scripts/",
+  "tests/",
+  "rustfmt.toml",
+  "rust-toolchain.toml",
+  "CONTRIBUTING.md",
+  "RELEASING.md",
+  "SECURITY.md",
+]
+
+[[bin]]
+name = "falcore"
+path = "src/main.rs"
+
+[features]
+default = ["rustls"]
+rustls = ["reqwest/rustls-tls"]
+native-tls = ["reqwest/native-tls"]
+ws = ["dep:tokio-tungstenite"]
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "multipart"] }
+tokio = { version = "1", features = ["fs", "io-util", "time", "sync", "macros", "rt"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+futures-util = "0.3"
+bytes = "1"
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
+rand = "0.8"
+uuid = { version = "1", features = ["v4"] }
+
+tokio-tungstenite = { version = "0.24", optional = true, default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+wiremock = "0.6"

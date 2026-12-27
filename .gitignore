@@ -1,0 +1,6 @@
+/target/
+.live-key
+.env
+.env.*
+.DS_Store
+*.part
