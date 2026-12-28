@@ -135,7 +135,7 @@ jobs:
           $hash = (Get-FileHash "$bin.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $bin.zip" | Out-File -Encoding ascii "$bin.zip.sha256"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.target }}
           path: |
