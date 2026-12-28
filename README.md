@@ -11,7 +11,7 @@ cargo install falcore             # install the falcore CLI
 
 ```toml
 [dependencies]
-falcore = "0.2"
+falcore = "0.0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 

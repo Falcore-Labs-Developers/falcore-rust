@@ -1,6 +1,6 @@
 [package]
 name = "falcore"
-version = "0.2.0"
+version = "0.0.1"
 edition = "2021"
 rust-version = "1.80"
 description = "Official Rust client and CLI for the Falcore API: sound effects, music and sound design for video."
