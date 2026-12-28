@@ -49,7 +49,7 @@ hex = "0.4"
 rand = "0.8"
 uuid = { version = "1", features = ["v4"] }
 
-tokio-tungstenite = { version = "0.24", optional = true, default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+tokio-tungstenite = { version = "0.30", optional = true, default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }
