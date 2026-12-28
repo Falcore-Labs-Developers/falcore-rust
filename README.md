@@ -31,11 +31,11 @@ async fn main() -> falcore::Result<()> {
 }
 ```
 
-That is the whole first run. The API address is built in. You never create or pass a session id unless you want to.
+The API base URL defaults to `https://api.falcorelabs.com`, and a default session ID is generated automatically if none is provided.
 
-**What you get:** nothing is printed. Two files appear in the folder you ran it from: one named after the sound's file id (for example `fil_005033c8d6174369a80df306.mp3`; the id differs on every call) and `song.mp3`. Both were produced by running this exact code with each SDK against a replay of a recorded production answer, and the result was the same in all three languages.
+Expected output: the program exits silently and writes `<file_id>.mp3` (for example `fil_005033c8d6174369a80df306.mp3`) and `song.mp3` to the current working directory.
 
-> **Use a `fal_test_` key while you build.** Every call is free and answers with a small canned sound, so your tests are fast and cost nothing. Switch to `fal_live_` when you ship.
+> **Note:** Use a `fal_test_` key during development and automated testing. Test-key calls are free and return small canned audio files. Switch to a `fal_live_` key in production.
 
 Cargo features: `rustls` (default), `native-tls`, `ws` (WebSocket realtime).
 
@@ -43,44 +43,45 @@ Cargo features: `rustls` (default), `native-tls`, `ws` (WebSocket realtime).
 
 ## Contents
 
-1. [Concepts you need once](#1-concepts-you-need-once)
-2. [Create a client](#2-create-a-client)
+1. [Core concepts](#1-core-concepts)
+2. [Client initialization](#2-client-initialization)
 3. [`wave().generate`](#3-wavegenerate)
 4. [`composer().compose`](#4-composercompose)
 5. [`chat().create`](#5-chatcreate)
-   - [5b. Client tools](#5b-client-tools-and-sessions): let the agent act in your editor, per session
-   - [5c. Sound design in an editor](#5c-sound-design-in-an-editor-multi-call-turns-the-editor-protocol): several calls per turn, the editor protocol, trim, one-stem follow-ups
-6. [What you get back: `Generation`, `File`](#6-what-you-get-back)
-7. [`download`, `url`, `download_all`](#7-download-url-and-download_all)
+   - [5b. Client tools and sessions](#5b-client-tools-and-sessions)
+   - [5c. Editor protocol and multi-call turns](#5c-editor-protocol-and-multi-call-turns)
+6. [Response models](#6-response-models)
+7. [`download`, `url`, and `download_all`](#7-download-url-and-download_all)
 8. [`upload`](#8-upload)
 9. [Background jobs](#9-background-jobs)
 10. [Streaming](#10-streaming)
 11. [Errors](#11-errors)
-12. [Validation before the request](#12-validation-before-the-request)
-13. [Retries, timeouts, idempotency](#13-retries-timeouts-idempotency)
-14. [`WaveClient` and `ComposerClient` on their own](#14-waveclient-and-composerclient-on-their-own)
+12. [Client-side validation](#12-client-side-validation)
+13. [Retries, timeouts, and idempotency](#13-retries-timeouts-and-idempotency)
+14. [Standalone `WaveClient` and `ComposerClient`](#14-standalone-waveclient-and-composerclient)
 15. [`CatalystMcp`](#15-catalystmcp)
-16. [Everything else on the client](#16-everything-else-on-the-client)
+16. [Additional client APIs](#16-additional-client-apis)
 17. [Security](#17-security)
 18. [Development](#18-development)
+19. [Production checklist](#19-production-checklist)
 
 ---
 
-## 1. Concepts you need once
+## 1. Core concepts
 
-| Term | What it is | Why you care |
+| Term | Definition | Notes |
 |---|---|---|
-| **Session** | A private workspace on the server that holds everything you generate for one piece of work. | Files belong to a session, and continuing a conversation with the agent needs the same session. |
-| **Default session** | `Catalyst` creates one (`sdk-<20 hex>`) when you build it and uses it for every call that does not set `.session_id(..)`. | You can ignore sessions entirely. Read it with `catalyst.default_session()`; switch with `catalyst.update_session_id("customer-42")?` or start a fresh one with `catalyst.new_session()`. |
-| **Client tool** | A tool your editor or plugin can run for the agent, for example `place_clip`. | You describe it once with `Tool::new(..)`; the agent decides when to call it. Tools belong to a session. See [5b](#5b-client-tools-and-sessions). |
-| **File** | One output (`fil_...`): a sound, a master, a stem, a video. | Returned in `result.files`. Each one remembers its session, so `catalyst.download(&file)` needs nothing else. |
-| **Generation** | What `.send()` returns for wave, composer and chat. | Dereferences to the plain `Envelope` and adds `master()`, `file()`, `stems()`, `stem(role)`, `track_id(id)`. |
-| **PLUMES** | The unit your balance is counted in. | `result.usage.plumes` is what the call cost. A failed call costs nothing. |
-| **Request** | One call, identified by `request_id` (`req_...`). | Quote it when you contact support. Background jobs are followed by it. |
+| **Session** | A private server-side workspace holding generated assets for one piece of work. | Files belong to a session, and continuing an agent conversation requires reusing the same session. |
+| **Default session** | An ID (`sdk-<20 hex>`) generated when `Catalyst` is constructed and used when `.session_id(..)` is omitted. | Read with `catalyst.default_session()`, switch with `catalyst.update_session_id("customer-42")?`, or rotate with `catalyst.new_session()`. |
+| **Client tool** | A tool exposed by your editor or plugin (for example `place_clip`) that the agent can invoke. | Defined with `Tool::new(..)`. Tools are scoped per session. See [Section 5b](#5b-client-tools-and-sessions). |
+| **File** | A generated or uploaded asset (`fil_...`): audio, stem, or video. | Returned in `result.files`. Each carries its `session_id`, so `catalyst.download(&file)` requires no extra context. |
+| **Generation** | Return type of `.send()` for `wave`, `composer`, and `chat`. | Dereferences to `Envelope` and adds `master()`, `file()`, `stems()`, `stem(role)`, and `track_id(id)`. |
+| **PLUMES** | Billing unit for API usage. | `result.usage.plumes` reports the cost of a call. Failed calls are not billed. |
+| **Request** | A single API call identified by `request_id` (`req_...`). | Include this ID when reporting issues to support. Used to track background jobs. |
 
-A `fal_live_` key charges your balance. A `fal_test_` key never does.
+A `fal_live_` key charges your account balance. A `fal_test_` key does not.
 
-## 2. Create a client
+## 2. Client initialization
 
 ```rust
 Catalyst::new(api_key) -> Result<Catalyst>
@@ -103,7 +104,7 @@ Catalyst::from_client(falcore_client) -> Catalyst
 | `client_id(id)` | `"sdk"` | The default name of your tool set (see [5b](#5b-client-tools-and-sessions)). |
 | `base_url(u)` | `https://api.falcorelabs.com` (or `$FALCORE_BASE_URL`) | For staging or self-hosting only. A trailing `/` or `/v1` is accepted and removed, so `https://api.falcorelabs.com/v1/` works. |
 | `timeout(d)` | 30 s reads, 10 min generation and streams | One timeout for every call. Can be overridden per call. |
-| `max_retries(n)` | `2` | How many times a retryable failure is retried. `0` turns retries off. See [section 13](#13-retries-timeouts-idempotency). |
+| `max_retries(n)` | `2` | How many times a retryable failure is retried. `0` turns retries off. See [Section 13](#13-retries-timeouts-and-idempotency). |
 | `default_header(k, v)` | none | Extra header sent on every request. Can be repeated. |
 | `http_client(c)` | a new `reqwest::Client` (connect timeout 5 s) | Your own client for proxies or custom TLS roots, or a test transport. |
 
@@ -148,7 +149,7 @@ catalyst.wave().generate("a door slam in a stairwell")      // or .generate_many
 | `.duration(s)` | `f64` | server default | above 0, at most 300 seconds | Length of each sound. |
 | `.session_id(id)` | `&str` | the client's default session | letters, digits, `. _ : -`; starts with a letter or digit; up to 160 characters | Which session the files belong to. |
 | `.metadata(v)` | `serde_json::Value` | none | JSON | Your own data, kept with the request. |
-| `.idempotency_key(k)` | `&str` | generated | | See [section 13](#13-retries-timeouts-idempotency). |
+| `.idempotency_key(k)` | `&str` | generated | | See [Section 13](#13-retries-timeouts-and-idempotency). |
 | `.timeout(d)` | `Duration` | 10 minutes | | Overrides the client timeout for this call. |
 | `.webhook(url, secret)` | `&str`, `&str` | none | only with `.start()`; secret 16 to 256 characters | The server calls the URL when the job ends. A webhook with `.send()` is an error. |
 | `.header(k, v)` | | none | | Header added to this call only. |
@@ -220,7 +221,7 @@ catalyst.chat().turn()          // a turn with no message (a plan edit or a tool
 | `.video_id(v)` | A video from [`upload`](#8-upload). Without one the agent works from text alone. |
 | `.session_id(id)` | The conversation. Reuse it to continue; the default session is used otherwise. |
 | `.plan_markdown(md)` | Your edited version of the plan the agent proposed. |
-| `.client_id(id)` | Identifies your editor or app when you registered [client tools](#16-everything-else-on-the-client). |
+| `.client_id(id)` | Identifies your editor or app when you registered [client tools](#16-additional-client-apis). |
 | `.editor_context(v)` | Editor state (selection, playhead) the agent may use. |
 | `.client_tool_result(id, result)` | The result of a tool call the agent asked your app to run. |
 | Other settings | As in [`wave().generate`](#3-wavegenerate). |
@@ -341,7 +342,7 @@ tools in customer-42: 0
 
 The runner registers your tools for the run's session (once per session, replacing the set), chats with them on, calls your function for every `tool_call`, sends back what it returns (`success: true`, `data`), reports an `Err` or an unknown tool as `success: false` with the message (the agent decides what next), and stops at `done` (or with an error after `max_turns`, default 25). Return a JSON object; anything else is wrapped as `{"value": ..}`. `editor_context` is a function whose result is sent with every turn. `tool_async(..)` takes an async handler. The last argument of `run` is a `VideoProvider` for when the agent needs a video. `runner.register()` registers for the client's current session; `runner.register_for(session)` for another. The runner from `Falcore::tool_runner` (no session) is unchanged.
 
-## 5c. Sound design in an editor: multi-call turns, the editor protocol
+## 5c. Editor protocol and multi-call turns
 
 Catalyst can ask your editor for **several tool calls in one turn** (place the sounds, set a gain, mark the cues, duck the music). Register with `capabilities` and the runner does the rest. A complete, runnable editor is in [`examples/sound_design_editor.rs`](examples/sound_design_editor.rs) (`cargo run --example sound_design_editor` plays a whole session offline against a scripted fake server).
 
@@ -392,9 +393,9 @@ let after = catalyst.sessions().timeline(&session).await?;
 for t in after.changed_since(&before) { /* download and swap only this file */ }
 ```
 
-A lane's `trk_` id repeats across chunks (it names every clip of the lane), so name the `chunk_id` when the lane has several clips. Retries and timeouts: `.turn_retries(n)` and `.turn_timeout(d)` on the runner (a retried turn repeats the same request and idempotency key), `.tool_timeout(d)` for handlers; everything else is in [section 13](#13-retries-timeouts-idempotency).
+A lane's `trk_` id repeats across chunks (it names every clip of the lane), so name the `chunk_id` when the lane has several clips. Retries and timeouts: `.turn_retries(n)` and `.turn_timeout(d)` on the runner (a retried turn repeats the same request and idempotency key), `.tool_timeout(d)` for handlers; everything else is in [Section 13](#13-retries-timeouts-and-idempotency).
 
-## 6. What you get back
+## 6. Response models
 
 ### `Generation`
 
@@ -432,7 +433,7 @@ A lane's `trk_` id repeats across chunks (it names every clip of the lane), so n
 
 The model structs are `#[non_exhaustive]` so new fields never break your build.
 
-## 7. `download`, `url` and `download_all`
+## 7. `download`, `url`, and `download_all`
 
 ### `download`
 
@@ -573,7 +574,7 @@ Every call returns `falcore::Result<T>` (`Result<T, falcore::Error>`). `Error` i
 | `Config(String)` | No API key, or a bad setting, at construction. |
 | `Connection(String)` | Could not reach the server. Safe to retry. |
 | `Timeout` | No answer in time. |
-| `Api(Box<ApiError>)` | The server answered with an error (or a local check failed: [section 12](#12-validation-before-the-request)). |
+| `Api(Box<ApiError>)` | The server answered with an error (or a local check failed: [Section 12](#12-client-side-validation)). |
 | `JobCancelled(String)`, `JobTimeout { .. }` | A background request was cancelled, or did not finish in time. |
 | `WebhookVerification(&str)` | A webhook failed verification. |
 | `InvalidParameter(String)` | A combination the builder cannot send (for example a webhook with `.send()`). |
@@ -601,7 +602,7 @@ match catalyst.composer().compose("calm piano").send().await {
 
 A key never appears in an error message or `Debug` output.
 
-## 12. Validation before the request
+## 12. Client-side validation
 
 The SDK checks the live API's own limits first, so a typo is a clear local error: `Error::Api` with kind `InvalidRequest`, status 422, code `INVALID_REQUEST` and `details = [{"field", "message", "client_side": true}]`. **No request is sent and nothing is charged.** The checks run when you call `.send()`, `.start()` or `.stream()`.
 
@@ -621,7 +622,7 @@ The SDK checks the live API's own limits first, so a typo is a clear local error
 
 If the server one day allows more than the SDK does, the server is still the judge: the SDK only stops requests it knows would be refused.
 
-## 13. Retries, timeouts, idempotency
+## 13. Retries, timeouts, and idempotency
 
 - **What is retried:** connection errors, `408`, `409` when the server says it is retryable, `429` (the `Retry-After` header is honoured) and `5xx`. Waits start at 0.5 s and double up to 8 s, with jitter, up to `max_retries` (default 2). A `Retry-After` longer than 120 s is not waited for: the error is returned.
 - **Never retried:** `QuotaExceeded` and every other `4xx`.
@@ -629,7 +630,7 @@ If the server one day allows more than the SDK does, the server is still the jud
 - **Timeouts:** connect 5 s, reads 30 s, generation and streams 10 minutes. Override per client (`.timeout(..)`) or per call.
 - **Raw details:** `.send_with_response()` on the lower-level builders returns `ApiResponse<Envelope>` with `status`, `headers`, `request_id`, `idempotent_replayed()` and `rate_limit_remaining()`.
 
-## 14. `WaveClient` and `ComposerClient` on their own
+## 14. Standalone `WaveClient` and `ComposerClient`
 
 If you only need one product. (In Rust the names `Wave` and `Composer` belong to the lower-level API areas, so the standalone clients are `WaveClient` and `ComposerClient`.)
 
@@ -675,7 +676,7 @@ let result = mcp.call("get_usage", json!({})).await?;        // {"content": [...
 
 Fourteen tools exist: `chat`, `generate_sound`, `compose_music`, `upload_video`, `score_video`, `approve_plan`, `edit_plan`, `get_session`, `get_file_url`, `regenerate_layer`, `register_editor_tools`, `get_request`, `cancel_request`, `get_usage`. For an editor that cannot speak HTTP MCP, run the bridge: `FALCORE_API_KEY=... npx -y @falcore/mcp`.
 
-## 16. Everything else on the client
+## 16. Additional client APIs
 
 All of these are on `Catalyst` (through `Deref` to `Falcore`).
 
@@ -690,7 +691,7 @@ All of these are on `Catalyst` (through `Deref` to `Falcore`).
 | `catalyst.webhooks().set(url) / get() / delete()` | The account-wide webhook. |
 | `catalyst.realtime().connect(session_id)` | WebSocket chat (feature `ws`). |
 | `catalyst.sound_design().score_video(path, ScoreOptions)` | Upload, plan, approve, generate and download, in one call. |
-| `catalyst.tool_runner(client_id)` | Answer the agent's tool calls from your editor, one or many per turn ([5c](#5c-sound-design-in-an-editor-multi-call-turns-the-editor-protocol)). |
+| `catalyst.tool_runner(client_id)` | Answer the agent's tool calls from your editor, one or many per turn ([Section 5c](#5c-editor-protocol-and-multi-call-turns)). |
 | `catalyst.regenerate(track_id)` | Redo one sound of a session. |
 | `falcore::editor` | The editor protocol: tool definitions, typed arguments and results, `EditorContext`. |
 | `falcore::mix`, `Timeline::placements()` | Read a timeline with `trim_start_seconds` applied. |
@@ -734,13 +735,10 @@ cargo fmt --check && cargo clippy --all-targets --features ws -- -D warnings && 
 FALCORE_LIVE=1 FALCORE_API_KEY=fal_test_... cargo test --test live
 ```
 
-## Before you ship
+## 19. Production checklist
 
-> [!IMPORTANT] Production checklist
-> - Use a `fal_live_` key only on your server, from an environment variable.
-> - Give every billed call an idempotency key (the SDK does this for you) so a retry never bills twice.
-> - Put music and video sound design in background requests and use a webhook or the job's wait.
-> - Handle the quota and rate-limit errors; never retry quota errors.
-> - Pin an exact version of `falcore` in `Cargo.toml`: the SDK is 0.x and its surface can change between minor versions.
-
-> [!WARNING] Never embed a live key in a binary you distribute.
+- Store `fal_live_` API keys on your server in environment variables or a secret manager. Never embed a live key in a distributed binary.
+- Pass an idempotency key on billed calls (handled automatically by the SDK) so retries do not create duplicate jobs or charges.
+- Run long-running music and video sound-design tasks as background jobs (`.start()`) with webhooks or `job.wait()`.
+- Handle `QuotaExceeded` and `RateLimit` errors explicitly; never retry quota errors.
+- Pin an exact version of `falcore` in `Cargo.toml` while the crate is on `0.x`, as breaking changes may occur between minor versions.
